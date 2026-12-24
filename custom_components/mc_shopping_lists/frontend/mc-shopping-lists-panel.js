@@ -880,6 +880,7 @@ class MCShoppingListsPanel extends HTMLElement {
     this._addForm = this.shadowRoot.getElementById("add-item-form");
     this._addNameInput = this.shadowRoot.getElementById("add-item-name");
     this._addQtyInput = this.shadowRoot.getElementById("add-item-qty");
+    this._addSubmitBtn = this._addForm.querySelector(".add-submit-btn");
     this._viewSlot = this.shadowRoot.getElementById("view-slot");
     this._modalSlot = this.shadowRoot.getElementById("modal-slot");
 
@@ -894,9 +895,24 @@ class MCShoppingListsPanel extends HTMLElement {
       this._addQtyText = e.target.value;
     });
 
-    this._addForm.addEventListener("submit", async (e) => {
+    // Prevent clicking/tapping the Add button from stealing focus out of the input.
+    this._addSubmitBtn?.addEventListener("mousedown", (e) => {
       e.preventDefault();
-      await this._handleAddItem();
+    });
+
+    // Handle Enter directly on both inputs so mobile keyboards do not dismiss/blur on submit.
+    const onAddEnter = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        this._handleAddItem();
+      }
+    };
+    this._addNameInput.addEventListener("keydown", onAddEnter);
+    this._addQtyInput.addEventListener("keydown", onAddEnter);
+
+    this._addForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      this._handleAddItem();
     });
   }
 
@@ -1211,6 +1227,9 @@ class MCShoppingListsPanel extends HTMLElement {
         </div>
         <div class="card">${shopsListHtml}</div>
       </section>
+      <div class="hint-footer">
+        MC Shopping Lists${this._panel?.config?.version ? ` v${this._escapeHtml(this._panel.config.version)}` : ""}
+      </div>
     `;
 
     const addShopForm = this._viewSlot.querySelector("#add-shop-form");
@@ -1480,6 +1499,15 @@ class MCShoppingListsPanel extends HTMLElement {
         async () => {
           const hadFilter = Boolean(this._filterText.trim());
           const qtyToUse = this._addQtyText.trim();
+          if (hadFilter || qtyToUse) {
+            this._filterText = "";
+            this._addQtyText = "";
+            if (this._addNameInput) this._addNameInput.value = "";
+            if (this._addQtyInput) this._addQtyInput.value = "";
+            if (hadFilter) {
+              this._focusAddInput();
+            }
+          }
           const res = await this._callWS({
             type: `${DOMAIN}/toggle_item`,
             shop_id: shop.id,
@@ -1487,12 +1515,8 @@ class MCShoppingListsPanel extends HTMLElement {
             active: true,
             quantity: qtyToUse,
           });
-          if (res && (hadFilter || qtyToUse)) {
-            this._filterText = "";
-            this._addQtyText = "";
-            if (this._addNameInput) this._addNameInput.value = "";
-            if (this._addQtyInput) this._addQtyInput.value = "";
-            this._renderShopBody();
+          if (res && hadFilter) {
+            this._focusAddInput();
           }
         },
         () => this._confirmDeleteItemGlobally(itemId, itemName)
@@ -1721,6 +1745,16 @@ class MCShoppingListsPanel extends HTMLElement {
   // Item & Quantity Actions
   // ------------------------------------------------------------------
 
+  _focusAddInput() {
+    if (!this._addNameInput || this._view !== "shop") return;
+    this._addNameInput.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      if (this._addNameInput && this._view === "shop") {
+        this._addNameInput.focus({ preventScroll: true });
+      }
+    });
+  }
+
   async _handleAddItem() {
     const shop = this._getCurrentShop();
     if (!shop) return;
@@ -1728,11 +1762,19 @@ class MCShoppingListsPanel extends HTMLElement {
     const name = this._addNameInput.value.trim();
     const quantity = this._addQtyInput.value.trim();
 
-    // Focus synchronously inside the submit gesture so mobile WebViews (iOS/Android)
-    // keep the keyboard open and move the cursor directly back to "Add or find item...".
-    this._addNameInput.focus({ preventScroll: true });
+    // Focus synchronously inside the click/Enter gesture so desktop and mobile WebViews
+    // move the cursor straight back to "Add or find item..." without dismissing the keyboard.
+    this._focusAddInput();
 
     if (!name) return;
+
+    // Clear inputs immediately before awaiting WebSocket so focus and typing stay seamless.
+    this._filterText = "";
+    this._addQtyText = "";
+    this._addNameInput.value = "";
+    this._addQtyInput.value = "";
+    this._renderShopBody();
+    this._focusAddInput();
 
     const res = await this._callWS({
       type: `${DOMAIN}/add_item`,
@@ -1740,14 +1782,15 @@ class MCShoppingListsPanel extends HTMLElement {
       name,
       quantity,
     });
-    if (res) {
-      this._filterText = "";
-      this._addQtyText = "";
-      this._addNameInput.value = "";
-      this._addQtyInput.value = "";
+    if (!res) {
+      // Restore inputs only if the server rejected the request.
+      this._filterText = name;
+      this._addQtyText = quantity;
+      this._addNameInput.value = name;
+      this._addQtyInput.value = quantity;
       this._renderShopBody();
-      this._addNameInput.focus({ preventScroll: true });
     }
+    this._focusAddInput();
   }
 
   _clearQtyTimer(shopId, itemId) {

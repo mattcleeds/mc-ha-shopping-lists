@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "mc_shopping_lists"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 STORAGE_KEY = f"{DOMAIN}.data"
 STORAGE_VERSION = 1
