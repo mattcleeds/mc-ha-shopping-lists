@@ -1727,6 +1727,11 @@ class MCShoppingListsPanel extends HTMLElement {
 
     const name = this._addNameInput.value.trim();
     const quantity = this._addQtyInput.value.trim();
+
+    // Focus synchronously inside the submit gesture so mobile WebViews (iOS/Android)
+    // keep the keyboard open and move the cursor directly back to "Add or find item...".
+    this._addNameInput.focus({ preventScroll: true });
+
     if (!name) return;
 
     const res = await this._callWS({
@@ -1741,6 +1746,7 @@ class MCShoppingListsPanel extends HTMLElement {
       this._addNameInput.value = "";
       this._addQtyInput.value = "";
       this._renderShopBody();
+      this._addNameInput.focus({ preventScroll: true });
     }
   }
 
