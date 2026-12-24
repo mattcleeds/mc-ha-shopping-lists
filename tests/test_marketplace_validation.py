@@ -1,0 +1,86 @@
+"""Validation tests ensuring Home Assistant Marketplace, HACS, and Hassfest compliance."""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+import struct
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+COMP_DIR = REPO_ROOT / "custom_components" / "mc_shopping_lists"
+
+
+class TestMarketplaceValidation(unittest.TestCase):
+    """Verify repository structure, manifest rules, translations, and brand assets."""
+
+    def test_single_integration_under_custom_components(self) -> None:
+        custom_root = REPO_ROOT / "custom_components"
+        subdirs = [p for p in custom_root.iterdir() if p.is_dir() and not p.name.startswith("__")]
+        self.assertEqual([p.name for p in subdirs], ["mc_shopping_lists"])
+
+    def test_hacs_json(self) -> None:
+        hacs_path = REPO_ROOT / "hacs.json"
+        self.assertTrue(hacs_path.is_file(), "hacs.json missing at repository root")
+        data = json.loads(hacs_path.read_text(encoding="utf-8"))
+        self.assertIn("name", data)
+        self.assertTrue(data["name"].strip())
+
+    def test_manifest_json_keys_and_hassfest_ordering(self) -> None:
+        manifest_path = COMP_DIR / "manifest.json"
+        self.assertTrue(manifest_path.is_file())
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+        keys = list(manifest.keys())
+        self.assertEqual(keys[:2], ["domain", "name"], "Hassfest requires domain then name first")
+        self.assertEqual(keys[2:], sorted(keys[2:]), "Remaining manifest keys must be strictly alphabetical")
+
+        self.assertEqual(manifest["domain"], "mc_shopping_lists")
+        for req_key in ("codeowners", "documentation", "issue_tracker", "version", "iot_class"):
+            self.assertIn(req_key, manifest)
+            self.assertTrue(manifest[req_key])
+
+        # Verify version matches const.py VERSION
+        const_text = (COMP_DIR / "const.py").read_text(encoding="utf-8")
+        self.assertIn(f'VERSION = "{manifest["version"]}"', const_text)
+
+    def test_strings_and_english_translations_match(self) -> None:
+        strings = json.loads((COMP_DIR / "strings.json").read_text(encoding="utf-8"))
+        en = json.loads((COMP_DIR / "translations" / "en.json").read_text(encoding="utf-8"))
+        self.assertEqual(strings, en)
+
+    def test_brand_assets_exist_and_match_ha_dimensions(self) -> None:
+        expected = {
+            "icon.png": (256, 256),
+            "icon@2x.png": (512, 512),
+            "logo.png": (512, 192),
+            "logo@2x.png": (1024, 384),
+        }
+        brand_dir = COMP_DIR / "brand"
+        for filename, (exp_w, exp_h) in expected.items():
+            path = brand_dir / filename
+            self.assertTrue(path.is_file(), f"Missing brand asset: {filename}")
+            raw = path.read_bytes()
+            self.assertEqual(raw[:8], b"\x89PNG\r\n\x1a\n", f"{filename} is not a valid PNG")
+            width, height, bit_depth, color_type = struct.unpack(">IIBB", raw[16:26])
+            self.assertEqual((width, height), (exp_w, exp_h), f"Unexpected size for {filename}")
+            self.assertEqual(bit_depth, 8)
+            self.assertEqual(color_type, 6, f"{filename} must be RGBA (transparent PNG)")
+
+    def test_all_python_files_compile_cleanly(self) -> None:
+        py_files = list(COMP_DIR.rglob("*.py"))
+        self.assertGreaterEqual(len(py_files), 6)
+        for py_file in py_files:
+            source = py_file.read_text(encoding="utf-8")
+            ast.parse(source, filename=str(py_file))
+
+    def test_frontend_panel_file_exists(self) -> None:
+        panel_js = COMP_DIR / "frontend" / "mc-shopping-lists-panel.js"
+        self.assertTrue(panel_js.is_file())
+        content = panel_js.read_text(encoding="utf-8")
+        self.assertIn("mc-shopping-lists-panel", content)
+
+
+if __name__ == "__main__":
+    unittest.main()

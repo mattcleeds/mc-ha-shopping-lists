@@ -1,0 +1,31 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up MC Shopping Lists",
+        "description": "Configure how MC Shopping Lists appears in your Home Assistant sidebar.",
+        "data": {
+          "sidebar_title": "Sidebar title",
+          "sidebar_icon": "Sidebar icon",
+          "require_admin": "Require admin access"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "MC Shopping Lists is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "MC Shopping Lists Options",
+        "description": "Update how MC Shopping Lists appears in the Home Assistant sidebar.",
+        "data": {
+          "sidebar_title": "Sidebar title",
+          "sidebar_icon": "Sidebar icon",
+          "require_admin": "Require admin access"
+        }
+      }
+    }
+  }
+}
