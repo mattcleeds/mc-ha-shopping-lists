@@ -22,6 +22,9 @@ _SPEC.loader.exec_module(_MODULE)
 
 ShoppingListError = _MODULE.ShoppingListError
 ShoppingListManager = _MODULE.ShoppingListManager
+MAX_SHOP_NAME_LENGTH = _MODULE.MAX_SHOP_NAME_LENGTH
+MAX_ITEM_NAME_LENGTH = _MODULE.MAX_ITEM_NAME_LENGTH
+MAX_QUANTITY_LENGTH = _MODULE.MAX_QUANTITY_LENGTH
 
 
 class TestShoppingListManager(unittest.TestCase):
@@ -233,6 +236,31 @@ class TestShoppingListManager(unittest.TestCase):
             [i["name"] for i in crossed],
             ["apples", "bread", "Milk", "Zucchini"],
         )
+
+    def test_max_length_guards(self) -> None:
+        # Exact limits succeed
+        shop = self.mgr.add_shop("S" * MAX_SHOP_NAME_LENGTH)
+        item = self.mgr.add_or_activate_item(
+            shop.id,
+            "I" * MAX_ITEM_NAME_LENGTH,
+            "Q" * MAX_QUANTITY_LENGTH,
+        )
+        self.assertEqual(len(shop.name), MAX_SHOP_NAME_LENGTH)
+        self.assertEqual(len(item.name), MAX_ITEM_NAME_LENGTH)
+
+        # Exceeding limits raises ShoppingListError
+        with self.assertRaises(ShoppingListError):
+            self.mgr.add_shop("S" * (MAX_SHOP_NAME_LENGTH + 1))
+        with self.assertRaises(ShoppingListError):
+            self.mgr.rename_shop(shop.id, "R" * (MAX_SHOP_NAME_LENGTH + 1))
+        with self.assertRaises(ShoppingListError):
+            self.mgr.add_or_activate_item(shop.id, "I" * (MAX_ITEM_NAME_LENGTH + 1))
+        with self.assertRaises(ShoppingListError):
+            self.mgr.rename_item(item.id, "N" * (MAX_ITEM_NAME_LENGTH + 1))
+        with self.assertRaises(ShoppingListError):
+            self.mgr.add_or_activate_item(shop.id, "Milk", "Q" * (MAX_QUANTITY_LENGTH + 1))
+        with self.assertRaises(ShoppingListError):
+            self.mgr.set_item_quantity(shop.id, item.id, "Q" * (MAX_QUANTITY_LENGTH + 1))
 
 
 if __name__ == "__main__":

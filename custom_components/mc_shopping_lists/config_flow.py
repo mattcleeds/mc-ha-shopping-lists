@@ -18,6 +18,7 @@ from .const import (
     DEFAULT_SIDEBAR_ICON,
     DEFAULT_SIDEBAR_TITLE,
     DOMAIN,
+    MAX_SIDEBAR_TITLE_LENGTH,
 )
 
 
@@ -54,7 +55,9 @@ class MCShoppingListsConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="single_instance_allowed")
 
         if user_input is not None:
-            title = str(user_input.get(CONF_SIDEBAR_TITLE, DEFAULT_SIDEBAR_TITLE)).strip()
+            title = str(user_input.get(CONF_SIDEBAR_TITLE, DEFAULT_SIDEBAR_TITLE)).strip()[
+                :MAX_SIDEBAR_TITLE_LENGTH
+            ]
             if not title:
                 title = DEFAULT_SIDEBAR_TITLE
             icon = str(user_input.get(CONF_SIDEBAR_ICON, DEFAULT_SIDEBAR_ICON)).strip()
@@ -93,7 +96,9 @@ class MCShoppingListsOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Manage sidebar display options."""
         if user_input is not None:
-            title = str(user_input.get(CONF_SIDEBAR_TITLE, DEFAULT_SIDEBAR_TITLE)).strip()
+            title = str(user_input.get(CONF_SIDEBAR_TITLE, DEFAULT_SIDEBAR_TITLE)).strip()[
+                :MAX_SIDEBAR_TITLE_LENGTH
+            ]
             if not title:
                 title = DEFAULT_SIDEBAR_TITLE
             icon = str(user_input.get(CONF_SIDEBAR_ICON, DEFAULT_SIDEBAR_ICON)).strip()

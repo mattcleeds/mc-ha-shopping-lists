@@ -6,6 +6,10 @@ from dataclasses import dataclass, field
 from typing import Any
 import uuid
 
+MAX_SHOP_NAME_LENGTH = 100
+MAX_ITEM_NAME_LENGTH = 200
+MAX_QUANTITY_LENGTH = 100
+
 
 class ShoppingListError(ValueError):
     """Domain error raised for invalid shopping list operations."""
@@ -87,13 +91,13 @@ class ShoppingListManager:
 
         for raw_item in data.get("items", []):
             item_id = str(raw_item.get("id", "")).strip()
-            name = str(raw_item.get("name", "")).strip()
+            name = str(raw_item.get("name", "")).strip()[:MAX_ITEM_NAME_LENGTH]
             if item_id and name:
                 self._items[item_id] = ItemRecord(id=item_id, name=name)
 
         for raw_shop in data.get("shops", []):
             shop_id = str(raw_shop.get("id", "")).strip()
-            name = str(raw_shop.get("name", "")).strip()
+            name = str(raw_shop.get("name", "")).strip()[:MAX_SHOP_NAME_LENGTH]
             if not shop_id or not name:
                 continue
 
@@ -113,7 +117,11 @@ class ShoppingListManager:
                         if item_id not in seen:
                             seen.add(item_id)
                             item_order.append(item_id)
-                        active_items[item_id] = str(qty).strip() if qty is not None else ""
+                        active_items[item_id] = (
+                            str(qty).strip()[:MAX_QUANTITY_LENGTH]
+                            if qty is not None
+                            else ""
+                        )
             else:
                 for item_id in raw_shop.get("active_item_ids", []):
                     if item_id in self._items:
@@ -225,6 +233,10 @@ class ShoppingListManager:
         clean_name = name.strip()
         if not clean_name:
             raise ShoppingListError("Shop name cannot be empty")
+        if len(clean_name) > MAX_SHOP_NAME_LENGTH:
+            raise ShoppingListError(
+                f"Shop name must be {MAX_SHOP_NAME_LENGTH} characters or fewer"
+            )
         if any(s.name.casefold() == clean_name.casefold() for s in self._shops.values()):
             raise ShoppingListError(f"Shop '{clean_name}' already exists")
 
@@ -238,6 +250,10 @@ class ShoppingListManager:
         clean_name = new_name.strip()
         if not clean_name:
             raise ShoppingListError("Shop name cannot be empty")
+        if len(clean_name) > MAX_SHOP_NAME_LENGTH:
+            raise ShoppingListError(
+                f"Shop name must be {MAX_SHOP_NAME_LENGTH} characters or fewer"
+            )
         if any(
             s.id != shop_id and s.name.casefold() == clean_name.casefold()
             for s in self._shops.values()
@@ -280,7 +296,15 @@ class ShoppingListManager:
         clean_name = name.strip()
         if not clean_name:
             raise ShoppingListError("Item name cannot be empty")
+        if len(clean_name) > MAX_ITEM_NAME_LENGTH:
+            raise ShoppingListError(
+                f"Item name must be {MAX_ITEM_NAME_LENGTH} characters or fewer"
+            )
         clean_qty = quantity.strip()
+        if len(clean_qty) > MAX_QUANTITY_LENGTH:
+            raise ShoppingListError(
+                f"Quantity must be {MAX_QUANTITY_LENGTH} characters or fewer"
+            )
 
         existing = self.find_item_by_name(clean_name)
         if existing is None:
@@ -312,11 +336,16 @@ class ShoppingListManager:
         """
         shop = self.get_shop(shop_id)
         item = self.get_item(item_id)
+        clean_qty = quantity.strip()
+        if len(clean_qty) > MAX_QUANTITY_LENGTH:
+            raise ShoppingListError(
+                f"Quantity must be {MAX_QUANTITY_LENGTH} characters or fewer"
+            )
 
         if item_id not in shop.item_order:
             shop.item_order.append(item_id)
 
-        shop.active_items[item_id] = quantity.strip()
+        shop.active_items[item_id] = clean_qty
         return item
 
     def cross_off_item(self, shop_id: str, item_id: str) -> ItemRecord:
@@ -335,7 +364,12 @@ class ShoppingListManager:
         self.get_item(item_id)
         if item_id not in shop.active_items:
             raise ShoppingListError("Cannot set quantity on an inactive item")
-        shop.active_items[item_id] = quantity.strip()
+        clean_qty = quantity.strip()
+        if len(clean_qty) > MAX_QUANTITY_LENGTH:
+            raise ShoppingListError(
+                f"Quantity must be {MAX_QUANTITY_LENGTH} characters or fewer"
+            )
+        shop.active_items[item_id] = clean_qty
 
     def rename_item(self, item_id: str, new_name: str) -> ItemRecord:
         """Rename an item in the global item database."""
@@ -343,6 +377,10 @@ class ShoppingListManager:
         clean_name = new_name.strip()
         if not clean_name:
             raise ShoppingListError("Item name cannot be empty")
+        if len(clean_name) > MAX_ITEM_NAME_LENGTH:
+            raise ShoppingListError(
+                f"Item name must be {MAX_ITEM_NAME_LENGTH} characters or fewer"
+            )
         if any(
             other.id != item_id and other.name.casefold() == clean_name.casefold()
             for other in self._items.values()

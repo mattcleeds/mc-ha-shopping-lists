@@ -26,6 +26,7 @@ def _install_ha_stubs() -> dict[str, Any]:
     ha_ws = types.ModuleType("homeassistant.components.websocket_api")
     ha_todo = types.ModuleType("homeassistant.components.todo")
     ha_config_entries = types.ModuleType("homeassistant.config_entries")
+    ha_exceptions = types.ModuleType("homeassistant.exceptions")
     ha_helpers = types.ModuleType("homeassistant.helpers")
     ha_storage = types.ModuleType("homeassistant.helpers.storage")
     ha_er = types.ModuleType("homeassistant.helpers.entity_registry")
@@ -133,7 +134,11 @@ def _install_ha_stubs() -> dict[str, Any]:
     ha_er.async_get = lambda hass: hass._entity_registry
     ha_ep.AddEntitiesCallback = Any
 
-    # homeassistant.config_entries / frontend / panel_custom / http
+    # homeassistant.config_entries / exceptions / frontend / panel_custom / http
+    class HomeAssistantError(Exception):
+        pass
+
+    ha_exceptions.HomeAssistantError = HomeAssistantError
     ha_config_entries.ConfigEntry = object
     ha_http.StaticPathConfig = lambda url, path, cache_headers=True: (url, path, cache_headers)
     ha_frontend.async_remove_panel = lambda hass, url_path: None
@@ -141,6 +146,7 @@ def _install_ha_stubs() -> dict[str, Any]:
 
     # Wire parent-child attributes
     ha.core = ha_core
+    ha.exceptions = ha_exceptions
     ha.components = ha_components
     ha.helpers = ha_helpers
     ha_components.websocket_api = ha_ws
@@ -164,6 +170,7 @@ def _install_ha_stubs() -> dict[str, Any]:
         "homeassistant.components.panel_custom": ha_panel_custom,
         "homeassistant.components.http": ha_http,
         "homeassistant.config_entries": ha_config_entries,
+        "homeassistant.exceptions": ha_exceptions,
         "homeassistant.helpers": ha_helpers,
         "homeassistant.helpers.storage": ha_storage,
         "homeassistant.helpers.entity_registry": ha_er,

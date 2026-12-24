@@ -10,6 +10,7 @@ from homeassistant.components.todo import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -135,7 +136,10 @@ class MCShoppingListTodoEntity(TodoListEntity):
         if not summary:
             return
         quantity = (item.description or "").strip()
-        await self._store.async_add_or_activate_item(self._shop_id, summary, quantity)
+        try:
+            await self._store.async_add_or_activate_item(self._shop_id, summary, quantity)
+        except ShoppingListError as err:
+            raise HomeAssistantError(str(err)) from err
 
     async def async_update_todo_item(self, item: TodoItem) -> None:
         """Update item status, name, or transient quantity."""
@@ -146,18 +150,21 @@ class MCShoppingListTodoEntity(TodoListEntity):
         if item.summary and item.summary.strip() and item.summary.strip() != current.name:
             try:
                 await self._store.async_rename_item(item.uid, item.summary.strip())
-            except ShoppingListError:
-                pass
+            except ShoppingListError as err:
+                raise HomeAssistantError(str(err)) from err
 
         if item.status == TodoItemStatus.COMPLETED:
             await self._store.async_cross_off_item(self._shop_id, item.uid)
         elif item.status == TodoItemStatus.NEEDS_ACTION:
             shop = self._store.manager.shops.get(self._shop_id)
             qty = (item.description or "").strip()
-            if shop and item.uid in shop.active_items:
-                await self._store.async_set_item_quantity(self._shop_id, item.uid, qty)
-            else:
-                await self._store.async_activate_item(self._shop_id, item.uid, qty)
+            try:
+                if shop and item.uid in shop.active_items:
+                    await self._store.async_set_item_quantity(self._shop_id, item.uid, qty)
+                else:
+                    await self._store.async_activate_item(self._shop_id, item.uid, qty)
+            except ShoppingListError as err:
+                raise HomeAssistantError(str(err)) from err
 
     async def async_delete_todo_items(self, uids: list[str]) -> None:
         """Remove active items from this shop's list without deleting global database items."""
