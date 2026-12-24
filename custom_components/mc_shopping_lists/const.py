@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "mc_shopping_lists"
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 MAX_SIDEBAR_TITLE_LENGTH = 60
 

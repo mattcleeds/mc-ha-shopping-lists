@@ -31,6 +31,7 @@ def _install_ha_stubs() -> dict[str, Any]:
     ha_storage = types.ModuleType("homeassistant.helpers.storage")
     ha_er = types.ModuleType("homeassistant.helpers.entity_registry")
     ha_ep = types.ModuleType("homeassistant.helpers.entity_platform")
+    ha_cv = types.ModuleType("homeassistant.helpers.config_validation")
     ha_typing = types.ModuleType("homeassistant.helpers.typing")
     ha_frontend = types.ModuleType("homeassistant.components.frontend")
     ha_panel_custom = types.ModuleType("homeassistant.components.panel_custom")
@@ -133,6 +134,7 @@ def _install_ha_stubs() -> dict[str, Any]:
 
     ha_er.async_get = lambda hass: hass._entity_registry
     ha_ep.AddEntitiesCallback = Any
+    ha_cv.config_entry_only_config_schema = lambda domain: (lambda config: config)
 
     # homeassistant.config_entries / exceptions / frontend / panel_custom / http
     class HomeAssistantError(Exception):
@@ -157,6 +159,7 @@ def _install_ha_stubs() -> dict[str, Any]:
     ha_helpers.storage = ha_storage
     ha_helpers.entity_registry = ha_er
     ha_helpers.entity_platform = ha_ep
+    ha_helpers.config_validation = ha_cv
     ha_helpers.typing = ha_typing
 
     for name, mod in {
@@ -175,6 +178,7 @@ def _install_ha_stubs() -> dict[str, Any]:
         "homeassistant.helpers.storage": ha_storage,
         "homeassistant.helpers.entity_registry": ha_er,
         "homeassistant.helpers.entity_platform": ha_ep,
+        "homeassistant.helpers.config_validation": ha_cv,
         "homeassistant.helpers.typing": ha_typing,
     }.items():
         sys.modules[name] = mod

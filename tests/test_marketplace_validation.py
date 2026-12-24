@@ -81,6 +81,10 @@ class TestMarketplaceValidation(unittest.TestCase):
         content = panel_js.read_text(encoding="utf-8")
         self.assertIn("mc-shopping-lists-panel", content)
 
+    def test_init_defines_config_schema_for_hassfest(self) -> None:
+        init_text = (COMP_DIR / "__init__.py").read_text(encoding="utf-8")
+        self.assertIn("CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)", init_text)
+
 
 if __name__ == "__main__":
     unittest.main()
