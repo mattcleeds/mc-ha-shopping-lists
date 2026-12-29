@@ -9,6 +9,270 @@ const DOMAIN = "mc_shopping_lists";
 const LONG_PRESS_MS = 580;
 const MOVE_CANCEL_PX = 10;
 const QTY_DEBOUNCE_MS = 350;
+const CACHE_STORAGE_KEY = "mc_shopping_lists_cache_v1";
+const QUEUE_STORAGE_KEY = "mc_shopping_lists_offline_queue_v1";
+const MAX_SHOP_NAME_LENGTH = 100;
+const MAX_ITEM_NAME_LENGTH = 200;
+const MAX_QUANTITY_LENGTH = 100;
+
+function cloneState(state) {
+  return {
+    shops: (state?.shops || []).map((s) => ({
+      id: s.id,
+      name: s.name,
+      active_count: (s.active_items || []).length,
+      active_items: (s.active_items || []).map((i) => ({
+        id: i.id,
+        name: i.name,
+        quantity: i.quantity || "",
+      })),
+      item_order: Array.isArray(s.item_order) ? [...s.item_order] : [],
+    })),
+    items: (state?.items || []).map((i) => ({ id: i.id, name: i.name })),
+  };
+}
+
+function sortByName(list) {
+  return list.sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+  );
+}
+
+function rebuildActiveItems(shop, itemsById, activeQtyById) {
+  const ordered = [];
+  for (const itemId of shop.item_order) {
+    if (activeQtyById.has(itemId) && itemsById.has(itemId)) {
+      const rec = itemsById.get(itemId);
+      ordered.push({
+        id: rec.id,
+        name: rec.name,
+        quantity: activeQtyById.get(itemId) || "",
+      });
+    }
+  }
+  shop.active_items = ordered;
+  shop.active_count = ordered.length;
+}
+
+/**
+ * Resolve temporary offline IDs in a queued payload using `idMap`.
+ */
+export function resolveOpIds(payload, idMap) {
+  const resolved = { ...payload };
+  if (resolved.shop_id && idMap.has(resolved.shop_id)) {
+    resolved.shop_id = idMap.get(resolved.shop_id);
+  }
+  if (resolved.item_id && idMap.has(resolved.item_id)) {
+    resolved.item_id = idMap.get(resolved.item_id);
+  }
+  return resolved;
+}
+
+/**
+ * Pure local state reducer mirroring `manager.py` for offline optimistic updates
+ * and rebasing queued offline changes onto fresh server snapshots.
+ */
+export function applyOfflineOp(baseState, payload, tempId = null) {
+  const next = cloneState(baseState);
+  const type = payload?.type;
+  const itemsById = new Map(next.items.map((i) => [i.id, i]));
+
+  if (type === `${DOMAIN}/add_shop`) {
+    const clean = String(payload.name || "").trim();
+    if (!clean) throw new Error("Shop name cannot be empty");
+    if (clean.length > MAX_SHOP_NAME_LENGTH) {
+      throw new Error(`Shop name must be ${MAX_SHOP_NAME_LENGTH} characters or fewer`);
+    }
+    if (next.shops.some((s) => s.name.toLowerCase() === clean.toLowerCase())) {
+      throw new Error(`Shop '${clean}' already exists`);
+    }
+    const id = tempId || `offline_shop_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
+    next.shops.push({
+      id,
+      name: clean,
+      active_count: 0,
+      active_items: [],
+      item_order: [],
+    });
+    sortByName(next.shops);
+    return { state: next, createdId: id };
+  }
+
+  if (type === `${DOMAIN}/rename_shop`) {
+    const shop = next.shops.find((s) => s.id === payload.shop_id);
+    if (!shop) throw new Error("Shop not found");
+    const clean = String(payload.name || "").trim();
+    if (!clean) throw new Error("Shop name cannot be empty");
+    if (clean.length > MAX_SHOP_NAME_LENGTH) {
+      throw new Error(`Shop name must be ${MAX_SHOP_NAME_LENGTH} characters or fewer`);
+    }
+    if (
+      next.shops.some(
+        (s) => s.id !== shop.id && s.name.toLowerCase() === clean.toLowerCase()
+      )
+    ) {
+      throw new Error(`Shop '${clean}' already exists`);
+    }
+    shop.name = clean;
+    sortByName(next.shops);
+    return { state: next };
+  }
+
+  if (type === `${DOMAIN}/delete_shop`) {
+    const idx = next.shops.findIndex((s) => s.id === payload.shop_id);
+    if (idx === -1) throw new Error("Shop not found");
+    next.shops.splice(idx, 1);
+    return { state: next };
+  }
+
+  if (type === `${DOMAIN}/add_item`) {
+    const shop = next.shops.find((s) => s.id === payload.shop_id);
+    if (!shop) throw new Error("Shop not found");
+    const clean = String(payload.name || "").trim();
+    if (!clean) throw new Error("Item name cannot be empty");
+    if (clean.length > MAX_ITEM_NAME_LENGTH) {
+      throw new Error(`Item name must be ${MAX_ITEM_NAME_LENGTH} characters or fewer`);
+    }
+    const cleanQty = String(payload.quantity || "").trim();
+    if (cleanQty.length > MAX_QUANTITY_LENGTH) {
+      throw new Error(`Quantity must be ${MAX_QUANTITY_LENGTH} characters or fewer`);
+    }
+
+    let item = next.items.find((i) => i.name.toLowerCase() === clean.toLowerCase());
+    let createdId = null;
+    if (!item) {
+      createdId =
+        tempId || `offline_item_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
+      item = { id: createdId, name: clean };
+      next.items.push(item);
+      itemsById.set(item.id, item);
+      sortByName(next.items);
+    }
+
+    if (!shop.item_order.includes(item.id)) {
+      shop.item_order.push(item.id);
+    }
+    const activeQtyById = new Map(shop.active_items.map((i) => [i.id, i.quantity || ""]));
+    if (activeQtyById.has(item.id)) {
+      if (cleanQty) activeQtyById.set(item.id, cleanQty);
+    } else {
+      activeQtyById.set(item.id, cleanQty);
+    }
+    rebuildActiveItems(shop, itemsById, activeQtyById);
+    return { state: next, createdId: createdId || item.id };
+  }
+
+  if (type === `${DOMAIN}/toggle_item`) {
+    const shop = next.shops.find((s) => s.id === payload.shop_id);
+    if (!shop) throw new Error("Shop not found");
+    if (!itemsById.has(payload.item_id)) throw new Error("Item not found");
+
+    const activeQtyById = new Map(shop.active_items.map((i) => [i.id, i.quantity || ""]));
+    if (payload.active) {
+      const cleanQty = String(payload.quantity || "").trim();
+      if (cleanQty.length > MAX_QUANTITY_LENGTH) {
+        throw new Error(`Quantity must be ${MAX_QUANTITY_LENGTH} characters or fewer`);
+      }
+      if (!shop.item_order.includes(payload.item_id)) {
+        shop.item_order.push(payload.item_id);
+      }
+      activeQtyById.set(payload.item_id, cleanQty);
+    } else {
+      activeQtyById.delete(payload.item_id);
+    }
+    rebuildActiveItems(shop, itemsById, activeQtyById);
+    return { state: next };
+  }
+
+  if (type === `${DOMAIN}/set_quantity`) {
+    const shop = next.shops.find((s) => s.id === payload.shop_id);
+    if (!shop) throw new Error("Shop not found");
+    const cleanQty = String(payload.quantity || "").trim();
+    if (cleanQty.length > MAX_QUANTITY_LENGTH) {
+      throw new Error(`Quantity must be ${MAX_QUANTITY_LENGTH} characters or fewer`);
+    }
+    const activeQtyById = new Map(shop.active_items.map((i) => [i.id, i.quantity || ""]));
+    if (!activeQtyById.has(payload.item_id)) {
+      throw new Error("Cannot set quantity on an inactive item");
+    }
+    activeQtyById.set(payload.item_id, cleanQty);
+    rebuildActiveItems(shop, itemsById, activeQtyById);
+    return { state: next };
+  }
+
+  if (type === `${DOMAIN}/reorder_item`) {
+    const shop = next.shops.find((s) => s.id === payload.shop_id);
+    if (!shop) throw new Error("Shop not found");
+    const activeQtyById = new Map(shop.active_items.map((i) => [i.id, i.quantity || ""]));
+    if (!activeQtyById.has(payload.item_id)) {
+      throw new Error("Cannot reorder an inactive item");
+    }
+
+    const activeOrdered = shop.item_order.filter((id) => activeQtyById.has(id));
+    if (!activeOrdered.includes(payload.item_id)) {
+      shop.item_order.push(payload.item_id);
+      activeOrdered.push(payload.item_id);
+    }
+    const remainingActive = activeOrdered.filter((id) => id !== payload.item_id);
+    const clamped = Math.max(0, Math.min(Number(payload.new_index) || 0, remainingActive.length));
+
+    shop.item_order = shop.item_order.filter((id) => id !== payload.item_id);
+    if (remainingActive.length === 0) {
+      shop.item_order.push(payload.item_id);
+    } else if (clamped === 0) {
+      const idx = shop.item_order.indexOf(remainingActive[0]);
+      shop.item_order.splice(idx, 0, payload.item_id);
+    } else if (clamped >= remainingActive.length) {
+      const idx = shop.item_order.indexOf(remainingActive[remainingActive.length - 1]);
+      shop.item_order.splice(idx + 1, 0, payload.item_id);
+    } else {
+      const idx = shop.item_order.indexOf(remainingActive[clamped]);
+      shop.item_order.splice(idx, 0, payload.item_id);
+    }
+    rebuildActiveItems(shop, itemsById, activeQtyById);
+    return { state: next };
+  }
+
+  if (type === `${DOMAIN}/delete_item`) {
+    const idx = next.items.findIndex((i) => i.id === payload.item_id);
+    if (idx === -1) throw new Error("Item not found");
+    next.items.splice(idx, 1);
+    itemsById.delete(payload.item_id);
+    for (const shop of next.shops) {
+      shop.item_order = shop.item_order.filter((id) => id !== payload.item_id);
+      const activeQtyById = new Map(
+        shop.active_items
+          .filter((i) => i.id !== payload.item_id)
+          .map((i) => [i.id, i.quantity || ""])
+      );
+      rebuildActiveItems(shop, itemsById, activeQtyById);
+    }
+    return { state: next };
+  }
+
+  return { state: next };
+}
+
+/**
+ * Re-apply a list of queued offline operations on top of a server snapshot.
+ */
+export function replayOfflineQueueLocally(serverSnapshot, queue) {
+  let current = cloneState(serverSnapshot);
+  const idMap = new Map();
+  for (const op of queue) {
+    try {
+      const resolved = resolveOpIds(op.payload, idMap);
+      const res = applyOfflineOp(current, resolved, op.tempId || null);
+      current = res.state;
+      if (op.tempId && res.createdId && res.createdId !== op.tempId) {
+        idMap.set(op.tempId, res.createdId);
+      }
+    } catch (_) {
+      // Skip stale ops (e.g. item/shop already removed remotely)
+    }
+  }
+  return current;
+}
 
 const ICONS = {
   menu: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3V6m0 5h18v2H3v-2m0 5h18v2H3v-2Z"/></svg>`,
@@ -23,6 +287,9 @@ const ICONS = {
   trash: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 4h-3.5l-1-1h-5l-1 1H5v2h14M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12Z"/></svg>`,
   close: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg>`,
   store: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 18H6v-4h6m9 0v-2l-1-5H4l-1 5v2h1v6h10v-6h4v6h2v-6m0-10H4v2h16V4Z"/></svg>`,
+  offline: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M23.64 7c-.45-.34-4.93-4-11.64-4-1.5 0-2.89.19-4.15.48L18.18 13.8 23.64 7m-6.6 8.22L3.27 1.44 2 2.72l2.05 2.06C1.91 5.76.59 6.82.36 7L12 21.5l3.07-3.83 3.38 3.38 1.27-1.27-2.68-4.56Z"/></svg>`,
+  sync: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8m0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3Z"/></svg>`,
+  phone: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99M17 19H7V5h10v14Z"/></svg>`,
 };
 
 const STYLES = `
@@ -587,6 +854,75 @@ const STYLES = `
     height: 18px;
   }
 
+  .status-banner {
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .status-banner.offline {
+    background: color-mix(in srgb, var(--warning-color, #f59e0b) 16%, transparent);
+    color: var(--primary-text-color, #212121);
+    border: 1px solid color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
+  }
+
+  .status-banner.syncing {
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
+    color: var(--primary-text-color, #212121);
+    border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 36%, transparent);
+  }
+
+  .status-banner-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .status-banner-left svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+  }
+
+  .status-action-btn {
+    border: none;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    font-family: inherit;
+    background: var(--card-background-color, #ffffff);
+    color: var(--primary-color, #03a9f4);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .offline-info-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--secondary-text-color, #616161);
+  }
+
+  .offline-info-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .offline-info-actions .btn {
+    flex: 1;
+    min-width: 120px;
+  }
+
   /* Modal dialog */
   .modal-backdrop {
     position: fixed;
@@ -650,7 +986,9 @@ const STYLES = `
   }
 `;
 
-class MCShoppingListsPanel extends HTMLElement {
+const BaseElement = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
+
+class MCShoppingListsPanel extends BaseElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -660,9 +998,15 @@ class MCShoppingListsPanel extends HTMLElement {
     this._panel = null;
     this._unsub = null;
     this._subscribedConn = null;
+    this._connListeners = null;
 
     this._state = { shops: [], items: [] };
+    this._serverState = null;
     this._loaded = false;
+    this._offlineQueue = [];
+    this._isOnline = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
+    this._isSyncing = false;
+
     this._view = "home"; // "home" | "shop" | "settings"
     this._selectedShopId = null;
     this._dropdownShopId = "";
@@ -682,17 +1026,35 @@ class MCShoppingListsPanel extends HTMLElement {
         this._closeModal();
       }
     };
+    this._boundWindowOnline = () => {
+      if (this._hass?.connection?.connected !== false) {
+        this._isOnline = true;
+      }
+      this._panel?.config?.onReconnectNow?.();
+      this._renderStatusBanner();
+      this._flushOfflineQueue();
+    };
+    this._boundWindowOffline = () => {
+      this._isOnline = false;
+      this._renderStatusBanner();
+    };
+
+    this._hydrateFromLocalStorage();
   }
 
   connectedCallback() {
     this._buildShell();
     document.addEventListener("keydown", this._boundKeyDown);
+    window.addEventListener("online", this._boundWindowOnline);
+    window.addEventListener("offline", this._boundWindowOffline);
     this._ensureSubscribed();
     this._render();
   }
 
   disconnectedCallback() {
     document.removeEventListener("keydown", this._boundKeyDown);
+    window.removeEventListener("online", this._boundWindowOnline);
+    window.removeEventListener("offline", this._boundWindowOffline);
     this._cleanupSubscription();
     this._flushAllQtyTimers();
     this._cleanupDrag();
@@ -717,10 +1079,96 @@ class MCShoppingListsPanel extends HTMLElement {
   set panel(value) {
     this._panel = value;
     this._renderHeader();
+    if (this._view === "settings") {
+      this._renderSettingsView();
+    }
   }
 
   // ------------------------------------------------------------------
-  // WebSocket Subscription & Commands
+  // Offline Cache & Queue Persistence
+  // ------------------------------------------------------------------
+
+  _hydrateFromLocalStorage() {
+    try {
+      const rawQueue = localStorage.getItem(QUEUE_STORAGE_KEY);
+      if (rawQueue) {
+        const parsed = JSON.parse(rawQueue);
+        if (Array.isArray(parsed)) {
+          this._offlineQueue = parsed;
+        }
+      }
+    } catch (_) {
+      this._offlineQueue = [];
+    }
+
+    try {
+      const rawCache = localStorage.getItem(CACHE_STORAGE_KEY);
+      if (rawCache) {
+        const parsed = JSON.parse(rawCache);
+        if (parsed && Array.isArray(parsed.shops) && Array.isArray(parsed.items)) {
+          this._state = parsed;
+          this._loaded = true;
+          if (!this._dropdownShopId && parsed.shops.length > 0) {
+            this._dropdownShopId = parsed.shops[0].id;
+          }
+        }
+      }
+    } catch (_) {
+      // Ignore corrupt cache
+    }
+  }
+
+  _persistCache() {
+    try {
+      localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(this._state));
+    } catch (_) {
+      // Ignore storage quota errors
+    }
+  }
+
+  _persistQueue() {
+    try {
+      localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(this._offlineQueue));
+    } catch (_) {
+      // Ignore storage quota errors
+    }
+  }
+
+  _isConnectionLikelyOnline() {
+    if (navigator.onLine === false) return false;
+    const conn = this._hass?.connection;
+    if (!conn) return false;
+    if (typeof conn.connected === "boolean" && !conn.connected) return false;
+    return this._isOnline;
+  }
+
+  _isNetworkError(err) {
+    const code = String(err?.code || "").toLowerCase();
+    if (
+      code === "connection_lost" ||
+      code === "timeout" ||
+      code === "not_connected"
+    ) {
+      return true;
+    }
+    if (code === "invalid_input" || code === "unauthorized" || code === "not_loaded") {
+      return false;
+    }
+    const msg = String(err?.message || "").toLowerCase();
+    return (
+      navigator.onLine === false ||
+      this._hass?.connection?.connected === false ||
+      msg.includes("offline") ||
+      msg.includes("connection") ||
+      msg.includes("timeout") ||
+      msg.includes("network") ||
+      msg.includes("websocket") ||
+      msg.includes("closed")
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // WebSocket Subscription, Offline Fallback & Sync Replay
   // ------------------------------------------------------------------
 
   async _ensureSubscribed() {
@@ -730,27 +1178,67 @@ class MCShoppingListsPanel extends HTMLElement {
     }
     this._cleanupSubscription();
     this._subscribedConn = conn;
+    this._isOnline =
+      navigator.onLine !== false &&
+      (typeof conn.connected === "boolean" ? conn.connected : true);
+
+    if (typeof conn.addEventListener === "function") {
+      const onReady = () => {
+        this._isOnline = true;
+        this._renderStatusBanner();
+        if (this._view === "settings") this._renderSettingsView();
+        this._flushOfflineQueue();
+      };
+      const onDisconnected = () => {
+        this._isOnline = false;
+        this._renderStatusBanner();
+        if (this._view === "settings") this._renderSettingsView();
+      };
+      conn.addEventListener("ready", onReady);
+      conn.addEventListener("disconnected", onDisconnected);
+      this._connListeners = { conn, onReady, onDisconnected };
+    }
+
+    this._renderStatusBanner();
+
     try {
       this._unsub = await conn.subscribeMessage(
         (snapshot) => {
-          this._applyState(snapshot);
+          this._isOnline = true;
+          this._applyServerState(snapshot);
         },
         { type: `${DOMAIN}/subscribe` }
       );
+      if (this._isConnectionLikelyOnline() && this._offlineQueue.length > 0) {
+        this._flushOfflineQueue();
+      }
     } catch (err) {
+      if (this._isNetworkError(err)) {
+        this._isOnline = false;
+        this._renderStatusBanner();
+        return;
+      }
       this._subscribedConn = null;
       this._setError(err?.message || "Failed to connect to MC Shopping Lists.");
-      // Fallback one-shot fetch
       try {
         const snapshot = await this._hass.callWS({ type: `${DOMAIN}/get_state` });
-        this._applyState(snapshot);
+        this._isOnline = true;
+        this._applyServerState(snapshot);
       } catch (_) {
-        // Error already displayed
+        // Keep cached state visible if available
       }
     }
   }
 
   _cleanupSubscription() {
+    if (this._connListeners) {
+      const { conn, onReady, onDisconnected } = this._connListeners;
+      if (typeof conn.removeEventListener === "function") {
+        conn.removeEventListener("ready", onReady);
+        conn.removeEventListener("disconnected", onDisconnected);
+      }
+      this._connListeners = null;
+    }
     if (typeof this._unsub === "function") {
       try {
         this._unsub();
@@ -763,18 +1251,172 @@ class MCShoppingListsPanel extends HTMLElement {
   }
 
   async _callWS(payload) {
-    if (!this._hass) return null;
     this._clearError();
+
+    // If offline or already holding queued operations, queue in order so changes stay atomic.
+    if (!this._isConnectionLikelyOnline() || this._offlineQueue.length > 0 || this._isSyncing) {
+      return this._enqueueAndApplyLocally(payload);
+    }
+
     try {
       const res = await this._hass.callWS(payload);
+      this._isOnline = true;
       if (res && res.state) {
-        this._applyState(res.state);
+        this._applyServerState(res.state);
       }
       return res;
+    } catch (err) {
+      if (this._isNetworkError(err)) {
+        this._isOnline = false;
+        return this._enqueueAndApplyLocally(payload);
+      }
+      this._setError(err?.message || "Operation failed");
+      return null;
+    }
+  }
+
+  _enqueueAndApplyLocally(payload) {
+    const needsTempShopId = payload.type === `${DOMAIN}/add_shop`;
+    const needsTempItemId = payload.type === `${DOMAIN}/add_item`;
+    const tempId = needsTempShopId
+      ? `offline_shop_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`
+      : needsTempItemId
+        ? `offline_item_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`
+        : null;
+
+    let result;
+    try {
+      result = applyOfflineOp(this._state, payload, tempId);
     } catch (err) {
       this._setError(err?.message || "Operation failed");
       return null;
     }
+
+    const op = {
+      id: `op_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
+      payload: { ...payload },
+      tempId: needsTempShopId || needsTempItemId ? result.createdId : null,
+    };
+
+    this._offlineQueue.push(op);
+    this._persistQueue();
+    this._applyState(result.state);
+    this._persistCache();
+
+    // If connection actually came back online while queueing, flush immediately.
+    if (this._isConnectionLikelyOnline() && !this._isSyncing) {
+      this._flushOfflineQueue();
+    }
+
+    return {
+      offline: true,
+      state: result.state,
+      ...(needsTempShopId ? { shop: { id: result.createdId, name: payload.name.trim() } } : {}),
+      ...(needsTempItemId ? { item: { id: result.createdId, name: payload.name.trim() } } : {}),
+    };
+  }
+
+  async _flushOfflineQueue() {
+    if (
+      this._isSyncing ||
+      this._offlineQueue.length === 0 ||
+      !this._hass ||
+      !this._isConnectionLikelyOnline()
+    ) {
+      return;
+    }
+
+    this._isSyncing = true;
+    this._renderStatusBanner();
+
+    const idMap = new Map();
+    let latestServerState = null;
+
+    try {
+      while (this._offlineQueue.length > 0) {
+        const op = this._offlineQueue[0];
+        const resolvedPayload = resolveOpIds(op.payload, idMap);
+
+        try {
+          const res = await this._hass.callWS(resolvedPayload);
+          if (res?.state) {
+            latestServerState = res.state;
+          }
+
+          const serverCreatedId = res?.shop?.id || res?.item?.id || null;
+          if (op.tempId && serverCreatedId && serverCreatedId !== op.tempId) {
+            idMap.set(op.tempId, serverCreatedId);
+
+            // Rewrite active UI selection if user is currently viewing an offline-created shop.
+            if (this._selectedShopId === op.tempId) {
+              this._selectedShopId = serverCreatedId;
+            }
+            if (this._dropdownShopId === op.tempId) {
+              this._dropdownShopId = serverCreatedId;
+            }
+
+            // Persist remapped IDs into remaining queued ops in case connection drops mid-sync.
+            for (let i = 1; i < this._offlineQueue.length; i++) {
+              this._offlineQueue[i].payload = resolveOpIds(
+                this._offlineQueue[i].payload,
+                idMap
+              );
+            }
+          }
+
+          this._offlineQueue.shift();
+          this._persistQueue();
+          this._renderStatusBanner();
+        } catch (err) {
+          if (this._isNetworkError(err)) {
+            this._isOnline = false;
+            break;
+          }
+          // Permanent validation/conflict error (e.g. item/shop deleted remotely): drop stale op and continue.
+          this._offlineQueue.shift();
+          this._persistQueue();
+        }
+      }
+
+      if (this._offlineQueue.length === 0) {
+        if (latestServerState) {
+          this._applyServerState(latestServerState);
+        } else if (this._isConnectionLikelyOnline()) {
+          try {
+            const snapshot = await this._hass.callWS({ type: `${DOMAIN}/get_state` });
+            this._applyServerState(snapshot);
+          } catch (_) {
+            // Keep existing state
+          }
+        }
+      }
+    } finally {
+      this._isSyncing = false;
+      this._renderStatusBanner();
+      if (this._view === "settings") {
+        this._renderSettingsView();
+      }
+    }
+  }
+
+  _applyServerState(snapshot) {
+    if (!snapshot || !Array.isArray(snapshot.shops) || !Array.isArray(snapshot.items)) {
+      return;
+    }
+    this._serverState = snapshot;
+
+    if (this._offlineQueue.length > 0) {
+      const rebased = replayOfflineQueueLocally(snapshot, this._offlineQueue);
+      this._applyState(rebased);
+      this._persistCache();
+      if (this._isConnectionLikelyOnline() && !this._isSyncing) {
+        this._flushOfflineQueue();
+      }
+      return;
+    }
+
+    this._applyState(snapshot);
+    this._persistCache();
   }
 
   _applyState(snapshot) {
@@ -845,6 +1487,7 @@ class MCShoppingListsPanel extends HTMLElement {
       <div class="app-shell">
         <header class="app-header" id="app-header"></header>
         <main class="main-content">
+          <div id="status-slot" class="hidden"></div>
           <div id="error-slot" class="hidden"></div>
           <div id="add-bar-slot" class="add-bar-wrap hidden">
             <form class="card add-bar" id="add-item-form" autocomplete="off">
@@ -877,6 +1520,7 @@ class MCShoppingListsPanel extends HTMLElement {
     `;
 
     this._headerEl = this.shadowRoot.getElementById("app-header");
+    this._statusEl = this.shadowRoot.getElementById("status-slot");
     this._errorEl = this.shadowRoot.getElementById("error-slot");
     this._addBarSlot = this.shadowRoot.getElementById("add-bar-slot");
     this._addForm = this.shadowRoot.getElementById("add-item-form");
@@ -960,12 +1604,17 @@ class MCShoppingListsPanel extends HTMLElement {
   _render() {
     if (!this._shellBuilt) return;
     this._renderHeader();
+    this._renderStatusBanner();
     this._renderError();
     this._renderModal();
 
     if (!this._loaded) {
       this._addBarSlot.classList.add("hidden");
-      this._viewSlot.innerHTML = `<div class="card empty-state">Loading shopping lists...</div>`;
+      this._viewSlot.innerHTML = `<div class="card empty-state">${
+        this._isConnectionLikelyOnline()
+          ? "Loading shopping lists..."
+          : "Offline — connect to Home Assistant once to download your shopping lists."
+      }</div>`;
       return;
     }
 
@@ -1035,6 +1684,52 @@ class MCShoppingListsPanel extends HTMLElement {
     if (settingsBtn) {
       settingsBtn.addEventListener("click", () => this._openSettings());
     }
+  }
+
+  _renderStatusBanner() {
+    if (!this._statusEl) return;
+    const pending = this._offlineQueue.length;
+    const online = this._isConnectionLikelyOnline();
+
+    if (this._isSyncing) {
+      this._statusEl.className = "status-banner syncing";
+      this._statusEl.innerHTML = `
+        <span class="status-banner-left">
+          ${ICONS.sync}
+          <span>Syncing ${pending} ${pending === 1 ? "change" : "changes"} with Home Assistant...</span>
+        </span>
+      `;
+      return;
+    }
+
+    if (!online || pending > 0) {
+      const label =
+        pending > 0
+          ? `${online ? "Pending sync" : "Offline"} · ${pending} ${pending === 1 ? "change" : "changes"} waiting to sync`
+          : "Offline · Using saved shopping lists";
+      this._statusEl.className = "status-banner offline";
+      this._statusEl.innerHTML = `
+        <span class="status-banner-left">
+          ${ICONS.offline}
+          <span>${this._escapeHtml(label)}</span>
+        </span>
+        <button type="button" class="status-action-btn" id="status-retry-btn">
+          ${online ? "Sync now" : "Retry"}
+        </button>
+      `;
+      this._statusEl
+        .querySelector("#status-retry-btn")
+        ?.addEventListener("click", () => {
+          this._panel?.config?.onReconnectNow?.();
+          if (this._isConnectionLikelyOnline()) {
+            this._flushOfflineQueue();
+          }
+        });
+      return;
+    }
+
+    this._statusEl.className = "hidden";
+    this._statusEl.innerHTML = "";
   }
 
   _renderError() {
@@ -1231,6 +1926,48 @@ class MCShoppingListsPanel extends HTMLElement {
         </div>
         <div class="card">${shopsListHtml}</div>
       </section>
+      ${
+        this._panel?.config?.standalone
+          ? `
+            <section style="margin-top: 16px;">
+              <div class="section-label"><span>Offline Sync &amp; Account</span></div>
+              <div class="card card-pad offline-info-card">
+                <div>
+                  Status: <strong>${
+                    this._isConnectionLikelyOnline()
+                      ? this._offlineQueue.length > 0
+                        ? `Connected (${this._offlineQueue.length} pending)`
+                        : "Connected to Home Assistant"
+                      : `Offline (${this._offlineQueue.length} queued)`
+                  }</strong>
+                </div>
+                <div class="offline-info-actions">
+                  <button type="button" class="btn btn-primary" id="pwa-sync-now-btn">
+                    ${ICONS.sync}
+                    <span>Sync Now</span>
+                  </button>
+                  <button type="button" class="btn btn-secondary" id="pwa-signout-btn">
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          `
+          : `
+            <section style="margin-top: 16px;">
+              <div class="section-label"><span>Offline Mobile App</span></div>
+              <div class="card card-pad offline-info-card">
+                <div>
+                  Install the standalone offline app on your phone's Home Screen to use your shopping lists in shops with no mobile signal. Any changes sync back automatically once signal returns.
+                </div>
+                <button type="button" class="btn btn-primary" id="open-offline-pwa-btn">
+                  ${ICONS.phone}
+                  <span>Open Installable Offline App</span>
+                </button>
+              </div>
+            </section>
+          `
+      }
       <div class="hint-footer">
         MC Shopping Lists${this._panel?.config?.version ? ` v${this._escapeHtml(this._panel.config.version)}` : ""}
       </div>
@@ -1312,6 +2049,47 @@ class MCShoppingListsPanel extends HTMLElement {
         });
       });
     });
+
+    this._viewSlot
+      .querySelector("#open-offline-pwa-btn")
+      ?.addEventListener("click", () => {
+        window.open("/mc_shopping_lists_static/offline.html", "_blank", "noopener");
+      });
+
+    this._viewSlot
+      .querySelector("#pwa-sync-now-btn")
+      ?.addEventListener("click", async () => {
+        this._panel?.config?.onReconnectNow?.();
+        if (this._isConnectionLikelyOnline()) {
+          await this._flushOfflineQueue();
+          if (this._offlineQueue.length === 0) {
+            try {
+              const snapshot = await this._hass.callWS({ type: `${DOMAIN}/get_state` });
+              this._applyServerState(snapshot);
+            } catch (_) {
+              // Status banner reflects offline state
+            }
+          }
+        }
+      });
+
+    this._viewSlot
+      .querySelector("#pwa-signout-btn")
+      ?.addEventListener("click", () => {
+        const pending = this._offlineQueue.length;
+        const msg =
+          pending > 0
+            ? `You still have ${pending} unsynced offline ${pending === 1 ? "change" : "changes"}. Signing out now will sign out your Home Assistant session on this device.`
+            : "Sign out of Home Assistant on this offline app? You can sign back in anytime when online.";
+        this._openModal({
+          title: "Sign out?",
+          message: msg,
+          confirmLabel: "Sign Out",
+          onConfirm: async () => {
+            await this._panel?.config?.onSignOut?.();
+          },
+        });
+      });
   }
 
   _renderShopBody() {
@@ -1930,6 +2708,9 @@ class MCShoppingListsPanel extends HTMLElement {
   }
 }
 
-if (!customElements.get("mc-shopping-lists-panel")) {
+if (
+  typeof customElements !== "undefined" &&
+  !customElements.get("mc-shopping-lists-panel")
+) {
   customElements.define("mc-shopping-lists-panel", MCShoppingListsPanel);
 }

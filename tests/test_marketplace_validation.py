@@ -85,6 +85,35 @@ class TestMarketplaceValidation(unittest.TestCase):
         init_text = (COMP_DIR / "__init__.py").read_text(encoding="utf-8")
         self.assertIn("CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)", init_text)
 
+    def test_single_manifest_json_in_entire_repo(self) -> None:
+        manifests = list(REPO_ROOT.rglob("manifest.json"))
+        self.assertEqual(manifests, [COMP_DIR / "manifest.json"])
+
+    def test_offline_pwa_assets_and_version_sync(self) -> None:
+        frontend_dir = COMP_DIR / "frontend"
+        manifest = json.loads((COMP_DIR / "manifest.json").read_text(encoding="utf-8"))
+        version = manifest["version"]
+
+        for name in ("offline.html", "offline-app.js", "sw.js", "pwa-manifest.json"):
+            self.assertTrue((frontend_dir / name).is_file(), f"Missing PWA asset: {name}")
+
+        pwa_manifest = json.loads((frontend_dir / "pwa-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(pwa_manifest["start_url"], "./offline.html")
+        self.assertEqual(pwa_manifest["display"], "standalone")
+
+        sw_text = (frontend_dir / "sw.js").read_text(encoding="utf-8")
+        self.assertIn(f'CACHE_VERSION = "{version}"', sw_text)
+
+        app_text = (frontend_dir / "offline-app.js").read_text(encoding="utf-8")
+        self.assertIn(f'APP_VERSION = "{version}"', app_text)
+
+        for icon_name, exp_size in (("icon-192.png", 192), ("icon-512.png", 512)):
+            raw = (frontend_dir / icon_name).read_bytes()
+            self.assertEqual(raw[:8], b"\x89PNG\r\n\x1a\n")
+            w, h, _, color_type = struct.unpack(">IIBB", raw[16:26])
+            self.assertEqual((w, h), (exp_size, exp_size))
+            self.assertEqual(color_type, 6)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,7 @@ A mobile-first shopping list app for **Home Assistant** (designed primarily for 
 - **Free-Text Temporary Quantities** — Type any free-text quantity (`2x`, `500g`, `4 packs`, etc.) right on each active item. Quantities sync live across devices and survive restarts while the item is active, then are **cleared automatically when crossed off** (never remembered for future trips).
 - **Shop Management** — Add, rename, and delete shops directly from the in-app **Settings** menu (starts clean and empty on first install).
 - **Real-Time Multi-Device Sync** — Instant WebSocket synchronization across every phone, tablet, and browser connected to Home Assistant.
+- **Offline-First Mobile App (PWA)** — Install the built-in standalone PWA onto your phone's Home Screen (works over Nabu Casa or any HTTPS Home Assistant URL). Open your lists instantly even with zero mobile signal / Airplane Mode; all changes (crossing off, re-adding, reordering, quantities, new items) queue locally and automatically sync back to Home Assistant once signal returns without overwriting concurrent edits from other devices.
 - **Native Home Assistant To-do Entities** — Every shop automatically exposes a Home Assistant `todo` entity (for Assist voice commands like *"Add milk to Tesco"*, automations, and dashboard cards).
 - **Native Home Assistant Theming** — Automatically matches your Home Assistant Light, Dark, or custom themes.
 
@@ -45,6 +46,14 @@ A mobile-first shopping list app for **Home Assistant** (designed primarily for 
 - **Re-add**: Tap any crossed-off item to move it back to its remembered active position for this shop (or the bottom of the active list if it has never been added to this shop before).
 - **Reorder**: Drag the `⋮⋮` handle to update the item's position for **this shop only**.
 - **Delete Globally**: Press and hold any item without dragging, then confirm to delete it from the item database for all shops.
+
+### Offline Mode (For Shops With No Mobile Signal)
+Requires accessing Home Assistant over **HTTPS** (e.g. **Home Assistant Cloud / Nabu Casa**, Cloudflare Tunnel, or reverse proxy with TLS):
+
+1. Open **Shopping Lists → Settings (`⚙️`)** in Home Assistant on your phone and tap **Open Installable Offline App** (or visit `https://<your-ha-url>/mc_shopping_lists_static/offline.html` in Safari / Chrome).
+2. Add it to your phone's Home Screen (**Share → Add to Home Screen** on iOS, or **Menu → Install app / Add to Home screen** on Android).
+3. Launch **Shopping Lists** from your Home Screen and tap **Sign in with Home Assistant** once.
+4. From then on, tapping the Home Screen icon opens your cached shopping lists instantly even with zero signal, queues every change locally, and syncs automatically as soon as your phone gets signal again.
 
 ## Submitting to the Home Assistant Marketplace Catalog
 
