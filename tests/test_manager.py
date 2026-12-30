@@ -262,6 +262,31 @@ class TestShoppingListManager(unittest.TestCase):
         with self.assertRaises(ShoppingListError):
             self.mgr.set_item_quantity(shop.id, item.id, "Q" * (MAX_QUANTITY_LENGTH + 1))
 
+    def test_remove_items_from_shop_keeps_global_db_and_other_shops(self) -> None:
+        tesco = self.mgr.add_shop("Tesco")
+        aldi = self.mgr.add_shop("Aldi")
+
+        milk = self.mgr.add_or_activate_item(tesco.id, "Milk", "2L")
+        bread = self.mgr.add_or_activate_item(tesco.id, "Bread")
+        self.mgr.cross_off_item(tesco.id, bread.id)
+        self.mgr.activate_item(aldi.id, bread.id)
+
+        changed = self.mgr.remove_items_from_shop(tesco.id, [bread.id])
+        self.assertTrue(changed)
+        # Removed from Tesco's item_order, still in global DB and Aldi's list
+        self.assertNotIn(bread.id, self.mgr.get_shop(tesco.id).item_order)
+        self.assertIn(bread.id, self.mgr.items)
+        self.assertEqual(
+            [i["id"] for i in self.mgr.get_active_items_for_shop(aldi.id)],
+            [bread.id],
+        )
+        # Removing again is a safe no-op
+        self.assertFalse(self.mgr.remove_items_from_shop(tesco.id, [bread.id]))
+        self.assertEqual(
+            [i["id"] for i in self.mgr.get_active_items_for_shop(tesco.id)],
+            [milk.id],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

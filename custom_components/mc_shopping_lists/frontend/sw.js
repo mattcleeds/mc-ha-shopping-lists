@@ -4,7 +4,7 @@
  * so the app opens instantly even with zero mobile signal / Airplane Mode.
  */
 
-const CACHE_VERSION = "1.1.0";
+const CACHE_VERSION = "1.1.1";
 const CACHE_NAME = `mc-shopping-lists-v${CACHE_VERSION}`;
 
 const PRECACHE_URLS = [

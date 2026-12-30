@@ -451,6 +451,27 @@ class ShoppingListManager:
             target_index = active_ordered.index(previous_item_id) + 1
         return self.reorder_active_item(shop_id, item_id, target_index)
 
+    def remove_items_from_shop(self, shop_id: str, item_ids: list[str]) -> bool:
+        """Remove items from a single shop's active list and item_order.
+
+        Items remain in the shared global database and in all other shops.
+        Returns True if the shop's state changed.
+        """
+        shop = self.get_shop(shop_id)
+        to_remove = set(item_ids)
+        changed = False
+
+        for item_id in to_remove:
+            if shop.active_items.pop(item_id, None) is not None:
+                changed = True
+
+        new_order = [iid for iid in shop.item_order if iid not in to_remove]
+        if len(new_order) != len(shop.item_order):
+            shop.item_order = new_order
+            changed = True
+
+        return changed
+
     def delete_item_globally(self, item_id: str) -> ItemRecord:
         """Delete an item from the global database and from all shops."""
         item = self.get_item(item_id)

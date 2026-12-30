@@ -7,7 +7,7 @@
 
 import "./mc-shopping-lists-panel.js";
 
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.1.1";
 const AUTH_STORAGE_KEY = "mc_shopping_lists_pwa_auth_v1";
 const OAUTH_STATE_KEY = "mc_shopping_lists_oauth_state_v1";
 const WS_CALL_TIMEOUT_MS = 6000;

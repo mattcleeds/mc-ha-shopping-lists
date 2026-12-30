@@ -379,9 +379,12 @@ class TestHAIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(statuses["Coffee"], TodoItemStatus.COMPLETED)
         self.assertEqual(statuses["Bananas"], TodoItemStatus.NEEDS_ACTION)
 
-        # Deleting completed via HA Todo card does NOT delete from global item DB!
+        # Deleting completed via HA Todo card (todo.remove_completed_items) removes from this
+        # shop's todo_items & item_order, while keeping the item safely in the shared global DB!
         await ent.async_delete_todo_items([items[1].uid])
         self.assertIn(items[1].uid, self.store.manager.items)
+        self.assertNotIn(items[1].uid, self.store.manager.get_shop(shop.id).item_order)
+        self.assertEqual([i.summary for i in ent.todo_items], ["Bananas"])
 
         # Renaming shop updates entity name
         await self.store.async_rename_shop(shop.id, "Aldi Local")

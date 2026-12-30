@@ -142,6 +142,14 @@ class ShoppingListStore:
             await self._async_save_and_notify()
             return order
 
+    async def async_remove_items_from_shop(
+        self, shop_id: str, item_ids: list[str]
+    ) -> None:
+        """Remove items from one shop's list/order while keeping them in the global DB."""
+        async with self._lock:
+            if self._manager.remove_items_from_shop(shop_id, item_ids):
+                await self._async_save_and_notify()
+
     async def async_delete_item_globally(self, item_id: str) -> ItemRecord:
         """Delete an item from the database for all shops."""
         async with self._lock:

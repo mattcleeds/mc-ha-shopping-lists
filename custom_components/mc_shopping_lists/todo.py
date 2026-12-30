@@ -167,13 +167,10 @@ class MCShoppingListTodoEntity(TodoListEntity):
                 raise HomeAssistantError(str(err)) from err
 
     async def async_delete_todo_items(self, uids: list[str]) -> None:
-        """Remove active items from this shop's list without deleting global database items."""
-        shop = self._store.manager.shops.get(self._shop_id)
-        if shop is None:
+        """Remove items from this shop's list and saved order, keeping them in the shared DB."""
+        if self._shop_id not in self._store.manager.shops or not uids:
             return
-        for uid in uids:
-            if uid in shop.active_items:
-                await self._store.async_cross_off_item(self._shop_id, uid)
+        await self._store.async_remove_items_from_shop(self._shop_id, uids)
 
     async def async_move_todo_item(
         self, uid: str, previous_uid: str | None = None
