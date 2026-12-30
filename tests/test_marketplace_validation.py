@@ -48,7 +48,22 @@ class TestMarketplaceValidation(unittest.TestCase):
     def test_strings_and_english_translations_match(self) -> None:
         strings = json.loads((COMP_DIR / "strings.json").read_text(encoding="utf-8"))
         en = json.loads((COMP_DIR / "translations" / "en.json").read_text(encoding="utf-8"))
-        self.assertEqual(strings, en)
+
+        # Resolve [%key:component::mc_shopping_lists::...%] references in strings.json
+        def _resolve(obj):
+            if isinstance(obj, dict):
+                return {k: _resolve(v) for k, v in obj.items()}
+            if isinstance(obj, str) and obj.startswith("[%key:component::mc_shopping_lists::") and obj.endswith("%]"):
+                path = obj[len("[%key:component::mc_shopping_lists::"):-len("%]")].split("::")
+                target = strings
+                for part in path:
+                    target = target[part]
+                return target
+            return obj
+
+        self.assertEqual(_resolve(strings), en)
+        # Ensure translations/en.json never contains unresolved [%key:...] references
+        self.assertNotIn("[%key:", json.dumps(en))
 
     def test_brand_assets_exist_and_match_ha_dimensions(self) -> None:
         expected = {

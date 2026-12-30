@@ -21,9 +21,9 @@
         "title": "MC Shopping Lists Options",
         "description": "Update how MC Shopping Lists appears in the Home Assistant sidebar.",
         "data": {
-          "sidebar_title": "Sidebar title",
-          "sidebar_icon": "Sidebar icon",
-          "require_admin": "Require admin access"
+          "sidebar_title": "[%key:component::mc_shopping_lists::config::step::user::data::sidebar_title%]",
+          "sidebar_icon": "[%key:component::mc_shopping_lists::config::step::user::data::sidebar_icon%]",
+          "require_admin": "[%key:component::mc_shopping_lists::config::step::user::data::require_admin%]"
         }
       }
     }
