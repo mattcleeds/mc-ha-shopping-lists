@@ -22,7 +22,7 @@ A mobile-first shopping list app for **Home Assistant** (designed primarily for 
 ### Home Assistant Marketplace / HACS (Recommended)
 
 1. Open **Settings → Marketplace** (or **HACS** on earlier Home Assistant versions).
-2. Add `https://github.com/mattcleeds/mc-ha-shopping-lists` as a custom repository (category: **Integration**), or install directly once listed in the default catalog.
+2. search for **MC Shopping Lists**.
 3. Download **MC Shopping Lists** and restart Home Assistant.
 4. Go to **Settings → Devices & Services → Add Integration** and search for **MC Shopping Lists**.
 5. Optionally customize the sidebar title, icon, or admin-only access, then open **Shopping Lists** from the sidebar.
